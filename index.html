@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d3b2e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="تلاوة">
+<title>تلاوة - القرآن الكريم</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,"Segoe UI",Tahoma,sans-serif;background:#0b2a21;color:#f4efe0;padding-bottom:190px}
+header{position:sticky;top:0;background:#0d3b2e;padding:calc(env(safe-area-inset-top) + 14px) 14px 12px;border-bottom:2px solid #c9a44c;z-index:2}
+h1{font-size:22px;color:#e6c36a;text-align:center;margin-bottom:10px}
+input{width:100%;padding:12px 16px;font-size:16px;border-radius:24px;border:0;background:#f4efe0;color:#123}
+.tabs{display:flex;gap:8px;margin-top:10px}
+button{font:inherit;cursor:pointer;border:0;color:inherit;background:none}
+.tabs button{flex:1;padding:8px;border-radius:20px;border:1px solid #c9a44c}
+.tabs button.on{background:#c9a44c;color:#0b2a21;font-weight:700}
+ul{list-style:none;padding:10px}
+li{display:flex;align-items:center;background:#123f32;border-radius:14px;margin-bottom:8px}
+li .main{flex:1;text-align:right;padding:15px;font-size:17px}
+li small{display:block;color:#a9c4b9;font-size:12px}
+li .fav{padding:14px 16px;font-size:22px;color:#e6c36a}
+li.playing{outline:2px solid #e6c36a}
+.msg{text-align:center;padding:30px;color:#a9c4b9}
+#player{position:fixed;bottom:0;left:0;right:0;background:#071d17;border-top:2px solid #c9a44c;padding:10px 14px calc(env(safe-area-inset-bottom) + 10px);display:none;z-index:3}
+#now{text-align:center;margin-bottom:6px}
+#seek{width:100%;accent-color:#e6c36a;direction:ltr}
+.ctl{display:flex;justify-content:space-around;align-items:center}
+.ctl button{font-size:15px;padding:8px}
+#play{background:#c9a44c;color:#0b2a21;border-radius:30px;min-width:90px;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+<h1 id="title">تلاوة</h1>
+<input id="q" type="search" placeholder="ابحث عن قارئ">
+<div class="tabs"><button id="tAll" class="on">الكل</button><button id="tFav">المفضلة</button><button id="back" hidden>رجوع للقراء</button></div>
+</header>
+<ul id="list"></ul>
+<div id="player">
+<div id="now"></div>
+<input id="seek" type="range" min="0" max="1000" value="0" aria-label="موضع التلاوة">
+<div class="ctl"><button id="prev">السابقة</button><button id="play">تشغيل</button><button id="next">التالية</button><button id="rep">تكرار: لا</button></div>
+</div>
+<audio id="au" preload="none"></audio>
+<script>
+const API='https://mp3quran.net/api/v3/';
+const $=id=>document.getElementById(id);
+const au=$('au');
+let reciters=[],suwar={},view=null,onlyFav=false,queue=null,idx=0,repeat=false;
+let favs=[];try{favs=JSON.parse(localStorage.getItem('favs'))||[]}catch(e){}
+const norm=s=>s.replace(/[ً-ْ]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').toLowerCase();
+function row(title,sub,onClick){
+  const li=document.createElement('li'),b=document.createElement('button'),s=document.createElement('small');
+  b.className='main';b.textContent=title;s.textContent=sub||'';b.append(s);b.onclick=onClick;li.append(b);return li;
+}
+function message(t){const d=document.createElement('li');d.className='msg';d.textContent=t;$('list').replaceChildren(d)}
+function render(){
+  const q=norm($('q').value.trim()),items=[];
+  $('back').hidden=!view;
+  $('title').textContent=view?view.r.name:'تلاوة';
+  $('q').placeholder=view?'ابحث عن سورة':'ابحث عن قارئ';
+  if(view){
+    view.list.forEach((n,i)=>{
+      const name=suwar[n]||('سورة '+n);
+      if(q&&!norm(name).includes(q))return;
+      const li=row(n+'. '+name,view.m.name,()=>start(view,i));
+      if(queue&&queue.m.server===view.m.server&&queue.list[idx]===n)li.className='playing';
+      items.push(li);
+    });
+  }else{
+    reciters.forEach(r=>{
+      if(onlyFav&&!favs.includes(r.id))return;
+      if(q&&!norm(r.name).includes(q))return;
+      r.moshaf.forEach(m=>{
+        const li=row(r.name,m.name,()=>{view={r,m,list:m.surah_list.split(',').map(Number)};$('q').value='';render();scrollTo(0,0)});
+        const f=document.createElement('button');f.className='fav';f.textContent=favs.includes(r.id)?'★':'☆';f.setAttribute('aria-label','المفضلة');
+        f.onclick=()=>{favs=favs.includes(r.id)?favs.filter(x=>x!==r.id):[...favs,r.id];try{localStorage.setItem('favs',JSON.stringify(favs))}catch(e){}render()};
+        li.append(f);items.push(li);
+      });
+    });
+  }
+  if(items.length)$('list').replaceChildren(...items);else message('لا توجد نتائج');
+}
+function start(q,i){
+  queue=q;idx=i;const n=q.list[i],name=suwar[n]||('سورة '+n);
+  au.src=q.m.server+String(n).padStart(3,'0')+'.mp3';
+  au.play().catch(()=>{});
+  $('player').style.display='block';
+  $('now').textContent='سورة '+name+' — '+q.r.name;
+  if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:'سورة '+name,artist:q.r.name});
+  render();
+}
+const step=d=>{if(queue&&queue.list[idx+d]!==undefined)start(queue,idx+d)};
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('play').onclick=()=>au.paused?au.play():au.pause();
+$('rep').onclick=()=>{repeat=!repeat;au.loop=repeat;$('rep').textContent='تكرار: '+(repeat?'نعم':'لا')};
+au.onplay=()=>$('play').textContent='إيقاف';
+au.onpause=()=>$('play').textContent='تشغيل';
+au.onended=()=>step(1);
+au.onerror=()=>$('now').textContent='تعذّر تشغيل التلاوة، تأكد من الإنترنت';
+au.ontimeupdate=()=>{if(au.duration)$('seek').value=au.currentTime/au.duration*1000};
+$('seek').oninput=e=>{if(au.duration)au.currentTime=e.target.value/1000*au.duration};
+if('mediaSession' in navigator){navigator.mediaSession.setActionHandler('previoustrack',()=>step(-1));navigator.mediaSession.setActionHandler('nexttrack',()=>step(1))}
+$('q').oninput=render;
+$('tAll').onclick=()=>{onlyFav=false;view=null;tabs()};
+$('tFav').onclick=()=>{onlyFav=true;view=null;tabs()};
+$('back').onclick=()=>{view=null;$('q').value='';render()};
+function tabs(){$('tAll').className=onlyFav?'':'on';$('tFav').className=onlyFav?'on':'';render()}
+async function load(){
+  message('جاري تحميل القراء...');
+  try{
+    const [a,b]=await Promise.all(['reciters?language=ar','suwar?language=ar'].map(p=>fetch(API+p).then(r=>{if(!r.ok)throw 0;return r.json()})));
+    reciters=a.reciters.sort((x,y)=>x.name.localeCompare(y.name,'ar'));
+    b.suwar.forEach(s=>suwar[s.id]=s.name.trim());
+    render();
+  }catch(e){message('تعذّر التحميل. تأكد من الإنترنت ثم أعد فتح التطبيق.')}
+}
+load();
+</script>
+</body>
+</html>
